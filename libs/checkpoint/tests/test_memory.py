@@ -707,3 +707,35 @@ class TestPreDeltaBlobTerminator:
         assert "PRE-DELTA-WRITE" in values
         # And the pending write at the target is never folded in.
         assert "PENDING-AT-TARGET" not in values
+
+    def test_none_blob_does_not_terminate_the_walk(self) -> None:
+        """A stored `None` is intentionally treated the same as no stored
+        value — the walk must not terminate on it, and must keep going to
+        the next real value (here, cp0's `[]`, itself a legitimate
+        non-`None` seed).
+        """
+        saver, thread_id, ns, channel, target = self._build_mixed_thread()
+        v1 = "00000000000000000000000000000001.0"
+        serde = JsonPlusSerializer()
+        # Overwrite cp1's blob with a real `None`, as a thread migrated from
+        # a `BinaryOperatorAggregate` whose accumulated value was `None`
+        # would leave behind.
+        saver.blobs[(thread_id, ns, channel, v1)] = serde.dumps_typed(None)
+
+        config: RunnableConfig = {
+            "configurable": {
+                "thread_id": thread_id,
+                "checkpoint_ns": ns,
+                "checkpoint_id": target,
+            }
+        }
+        result = saver.get_delta_channel_history(config=config, channels=[channel])[
+            channel
+        ]
+
+        # The walk skips past cp1's None and terminates on cp0's real `[]`.
+        assert result["seed"] == []
+        values = [v for _, _, v in result["writes"]]
+        # Both writes are now on the path to the seed and must be replayed —
+        # neither is subsumed by a None value.
+        assert values == ["OLDER-WRITE", "PRE-DELTA-WRITE", "B"]

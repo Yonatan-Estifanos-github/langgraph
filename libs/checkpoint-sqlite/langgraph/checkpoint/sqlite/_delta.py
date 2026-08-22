@@ -115,7 +115,10 @@ def step_walk_with_row(
         chain_by_ch[ch].append(cid)
     ckpt = serde.loads_typed((type_tag, blob))
     channel_values: Mapping[str, Any] = ckpt.get("channel_values") or {}
-    for ch in [ch for ch in active if ch in channel_values]:
+    # A stored `None` (a JSON/pickle null) is intentionally treated the
+    # same as an absent key, per the DeltaChannel seed contract — keep
+    # walking past it rather than terminating on it.
+    for ch in [ch for ch in active if channel_values.get(ch) is not None]:
         seed_val_by_ch[ch] = channel_values[ch]
         seeded.add(ch)
         active.discard(ch)

@@ -636,8 +636,13 @@ class BaseCheckpointSaver(Generic[V]):
                     if ch in remaining:
                         collected_by_ch[ch].append(write)
             for ch in list(remaining):
-                if ch in tup.checkpoint["channel_values"]:
-                    seed_by_ch[ch] = tup.checkpoint["channel_values"][ch]
+                value = tup.checkpoint["channel_values"].get(ch)
+                # A stored `None` (a JSON/pickle null) is intentionally
+                # treated the same as an absent key, per the DeltaChannel
+                # seed contract — keep walking rather than terminating on a
+                # value that carries no real state.
+                if value is not None:
+                    seed_by_ch[ch] = value
                     remaining.discard(ch)
             cursor_config = tup.parent_config
         result: dict[str, DeltaChannelHistory] = {}
@@ -677,8 +682,12 @@ class BaseCheckpointSaver(Generic[V]):
                     if ch in remaining:
                         collected_by_ch[ch].append(write)
             for ch in list(remaining):
-                if ch in tup.checkpoint["channel_values"]:
-                    seed_by_ch[ch] = tup.checkpoint["channel_values"][ch]
+                value = tup.checkpoint["channel_values"].get(ch)
+                # See the sync `get_delta_channel_history` above: a stored
+                # `None` is intentionally treated the same as an absent key
+                # and must not terminate the walk.
+                if value is not None:
+                    seed_by_ch[ch] = value
                     remaining.discard(ch)
             cursor_config = tup.parent_config
         result: dict[str, DeltaChannelHistory] = {}

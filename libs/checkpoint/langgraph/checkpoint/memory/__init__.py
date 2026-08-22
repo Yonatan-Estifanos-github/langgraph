@@ -195,7 +195,13 @@ class InMemorySaver(
                     blob_entry = self.blobs.get((thread_id, checkpoint_ns, ch, ver))
                     if blob_entry is None or blob_entry[0] == "empty":
                         continue
-                    blob_value_by_ch[ch] = self.serde.loads_typed(blob_entry)
+                    value = self.serde.loads_typed(blob_entry)
+                    # A stored `None` (a JSON/pickle null) is intentionally
+                    # treated the same as an absent blob, per the
+                    # DeltaChannel seed contract — keep walking past it.
+                    if value is None:
+                        continue
+                    blob_value_by_ch[ch] = value
                     terminated_here.add(ch)
 
             step_writes = self.writes.get((thread_id, checkpoint_ns, cp_id), {})

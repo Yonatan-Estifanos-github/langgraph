@@ -193,6 +193,49 @@ def test_seed_present_when_snapshot_in_ancestor_sync() -> None:
         assert seed.value == snapshot_value
 
 
+def test_none_channel_value_does_not_terminate_walk_sync() -> None:
+    """A `None` in `channel_values` must not be reported as `seed`.
+
+    A stored `None` is intentionally treated the same as an absent key, per
+    the DeltaChannel seed contract — for example, a thread migrated from
+    `BinaryOperatorAggregate` whose accumulated value was `None`. The walk
+    must keep going past it rather than terminating there.
+    """
+    with SqliteSaver.from_conn_string(":memory:") as saver:
+        config: RunnableConfig = {"configurable": {"thread_id": "none-seed-sync"}}
+        graph = _delta_graph(saver)
+        _drive(graph, config, 2)
+
+        history = list(saver.list(config))
+        assert len(history) >= 2
+        leaf_tup = history[0]
+        ancestor_tup = next(
+            (tup for tup in history if tup.parent_config is not None), None
+        )
+        assert ancestor_tup is not None
+        parent_cfg = ancestor_tup.parent_config
+        assert parent_cfg is not None
+        parent_tup = saver.get_tuple(parent_cfg)
+        assert parent_tup is not None
+
+        parent_tup.checkpoint["channel_values"]["items"] = None
+        parent_tup.checkpoint["channel_versions"].setdefault("items", 1)
+        saver.put(
+            parent_tup.parent_config or {"configurable": parent_cfg["configurable"]},
+            parent_tup.checkpoint,
+            parent_tup.metadata,
+            {},
+        )
+
+        result = saver.get_delta_channel_history(
+            config=leaf_tup.config, channels=["items"]
+        )
+        entry = result["items"]
+        assert "seed" not in entry, (
+            f"a None channel value must not be treated as a seed, got {entry}"
+        )
+
+
 def test_seed_omitted_when_walk_reaches_root_sync() -> None:
     """`get_delta_channel_history` on the root checkpoint → no `seed` key, no writes."""
     with SqliteSaver.from_conn_string(":memory:") as saver:

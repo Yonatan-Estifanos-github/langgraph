@@ -199,6 +199,61 @@ async def test_history_migration_plain_value_as_seed(
     assert values == [2], f"Expected [2], got {values}"
 
 
+async def test_history_none_plain_value_is_not_a_seed(
+    saver: BaseCheckpointSaver,
+) -> None:
+    """A `None` plain value in channel_values must not terminate the walk.
+
+    A stored `None` is intentionally treated the same as an absent key, per
+    the DeltaChannel seed contract — a channel whose value happens to be
+    `None` at some ancestor (for example, a thread migrated from
+    `BinaryOperatorAggregate` where the accumulated value was reset to
+    `None`) must not be reported as a seed. The walk keeps going past it,
+    exactly as if the key were absent, and every write along the way is
+    still collected.
+    """
+    tid = str(uuid4())
+    configs: list = []
+    parent_cfg = None
+
+    for step in range(4):
+        config = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
+        if parent_cfg:
+            config["configurable"]["checkpoint_id"] = parent_cfg["configurable"][
+                "checkpoint_id"
+            ]
+        cv: dict = {}
+        cvs: dict = {}
+        if step == 1:
+            cv["ch"] = None
+            cvs["ch"] = step + 1
+        cp = Checkpoint(
+            v=1,
+            id=str(uuid6(clock_seq=-1)),
+            ts="",
+            channel_values=cv,
+            channel_versions=cvs,
+            versions_seen={},
+            updated_channels=None,
+        )
+        parent_cfg = await saver.aput(config, cp, generate_metadata(step=step), cvs)
+        configs.append(parent_cfg)
+        await saver.aput_writes(parent_cfg, [("ch", step)], str(uuid4()))
+
+    head = configs[-1]
+    result = await saver.aget_delta_channel_history(config=head, channels=["ch"])
+    assert "seed" not in result["ch"], (
+        f"A None channel value must not be treated as a seed, got {result['ch']}"
+    )
+    writes = result["ch"]["writes"]
+    values = [w[2] for w in writes]
+    # Walk starts at head's parent (step 2) and continues to the root (step
+    # 0) since no ancestor ever provides a non-None seed — every write along
+    # the way, including the one recorded at the None-valued step 1, must
+    # still be collected.
+    assert values == [0, 1, 2], f"Expected [0,1,2], got {values}"
+
+
 async def test_history_seed_ancestor_own_writes_are_replayed(
     saver: BaseCheckpointSaver,
 ) -> None:
@@ -275,6 +330,7 @@ ALL_DELTA_CHANNEL_HISTORY_TESTS = [
     test_history_empty_channels_returns_empty,
     test_history_walk_to_root_no_seed,
     test_history_migration_plain_value_as_seed,
+    test_history_none_plain_value_is_not_a_seed,
     test_history_seed_ancestor_own_writes_are_replayed,
 ]
 
